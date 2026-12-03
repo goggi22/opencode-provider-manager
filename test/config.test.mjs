@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseJsonc, writeConfig } from '../src/config.mjs';
+
+test('разбирает JSONC с комментариями и trailing comma', () => {
+  const source = `{
+    // comment
+    "providers": {
+      "demo": { /* inline */ "models": {}, },
+    },
+  }`;
+  assert.deepEqual(parseJsonc(source), { providers: { demo: { models: {} } } });
+});
+
+test('не воспринимает комментарии внутри строк как комментарии', () => {
+  const source = '{"url":"https://example.test//v1", "text":"/* keep */"}';
+  assert.deepEqual(parseJsonc(source), { url: 'https://example.test//v1', text: '/* keep */' });
+});
+
+test('обновляет providers с сохранением других полей и комментариев, создаёт backup', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'opencode-provider-manager-'));
+  try {
+    const filePath = join(directory, 'opencode.jsonc');
+    const initial = '{\n  "$schema": "https://opencode.ai/config.json",\n  // preserve me\n  "mcp": {},\n}\n';
+    writeFileSync(filePath, initial);
+    writeConfig(filePath, {
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {},
+      providers: { demo: { name: 'Demo' } },
+    });
+
+    const updated = readFileSync(filePath, 'utf8');
+    const backup = readFileSync(`${filePath}.bak`, 'utf8');
+    assert.match(updated, /\/\/ preserve me/);
+    assert.deepEqual(parseJsonc(updated).providers, { demo: { name: 'Demo' } });
+    assert.equal(backup, initial);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

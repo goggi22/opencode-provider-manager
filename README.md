@@ -1,2 +1,115 @@
-# opencode-provider-manager
-Interactive CLI to discover OpenAI-compatible models and add providers to OpenCode config.
+# OpenCode Provider Manager
+
+CLI-утилита для OpenCode V2: принимает Base URL и API key OpenAI-compatible API,
+запрашивает `/models`, показывает найденные модели и добавляет выбранные в
+`providers` конфигурации.
+
+## Запуск
+
+Нужен Node.js 18+ (рекомендуется актуальный Node.js с встроенным `fetch`). Из
+этой директории:
+
+```powershell
+npm.cmd install
+node bin/opencode-provider-manager.mjs
+```
+
+По умолчанию ищется проектный конфиг от текущей директории вверх по дереву
+(`.opencode/opencode.jsonc`, `.opencode/opencode.json`, `opencode.jsonc`,
+`opencode.json`), затем глобальный:
+
+```text
+~/.config/opencode/opencode.jsonc
+~/.config/opencode/opencode.json
+```
+
+Выбрать файл явно:
+
+```powershell
+node bin/opencode-provider-manager.mjs --config "$HOME/.config/opencode/opencode.jsonc"
+```
+
+Глобальный конфиг можно выбрать флагом `--global`.
+
+## Что делает утилита
+
+1. Разбирает JSON и JSONC, включая комментарии и trailing commas.
+2. Запрашивает модели у `Base URL + /models`. Если Base URL не оканчивается
+   на `/v1`, дополнительно пробует `/v1/models`.
+3. Посылает ключ только в заголовке `Authorization: Bearer ...` и не печатает
+   его в терминал.
+4. Показывает варианты имени и ID провайдера на основе hostname и path.
+5. Помечает уже существующие модели и предлагает только новые.
+6. Создаёт V2-конфигурацию примерно такого вида:
+
+```jsonc
+{
+  "providers": {
+    "my-gateway": {
+      "name": "My Gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gateway.example/v1",
+        "apiKey": "{file:~/.config/opencode/provider-keys/my-gateway.key}"
+      },
+      "models": {
+        "my-model": {
+          "modelID": "my-model",
+          "name": "My Model"
+        }
+      }
+    }
+  }
+}
+```
+
+API key по умолчанию сохраняется отдельно в
+`~/.config/opencode/provider-keys/<provider-id>.key`, а в конфиг записывается
+`{file:...}`. Перед изменением существующего конфига создаётся `.bak`.
+При обновлении JSONC заменяются только поля `providers` и `$schema`; остальные
+параметры и комментарии сохраняются.
+
+Если ключ уже задан в окружении, можно не создавать файл ключа:
+
+```powershell
+node bin/opencode-provider-manager.mjs --env MY_GATEWAY_API_KEY
+```
+
+Для запроса списка моделей всё равно введи API key; `--env` задаёт, откуда
+OpenCode получит ключ при последующих вызовах модели.
+
+## Неинтерактивный режим
+
+Для автоматизации лучше не передавать ключ прямо в аргументе командной строки:
+
+```powershell
+Get-Content .\key.txt | node bin/opencode-provider-manager.mjs `
+  --config "$HOME/.config/opencode/opencode.jsonc" `
+  --base-url "https://gateway.example/v1" `
+  --api-key-stdin `
+  --provider-id gateway `
+  --provider-name "Gateway" `
+  --models all `
+  --yes
+```
+
+Проверить результат без записи:
+
+```powershell
+node bin/opencode-provider-manager.mjs --dry-run
+```
+
+Доступные флаги перечислены через `--help`.
+
+## Ограничения
+
+Утилита работает с API, который отдаёт OpenAI-compatible список моделей в
+формате `{ "data": [{ "id": "..." }] }` или совместимом формате `models`.
+Для нестандартного способа авторизации нужно адаптировать заголовок в
+`src/models.mjs`.
+
+## Тесты
+
+```powershell
+npm.cmd test
+```
