@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addProviderToConfig, buildProvider, selectNewModels } from '../src/provider.mjs';
+import {
+  addProviderToConfig,
+  buildProvider,
+  findProviderReferences,
+  removeProviderFromConfig,
+  selectNewModels,
+} from '../src/provider.mjs';
 
 test('создаёт OpenCode V2 provider и сохраняет существующие поля', () => {
   const provider = buildProvider({
@@ -37,4 +43,35 @@ test('добавляет провайдера в конфиг, не удаляя
   assert.deepEqual(result.config.mcp, { servers: {} });
   assert.ok(result.config.providers.demo);
   assert.deepEqual(result.addedModels, ['model']);
+});
+
+test('удаляет только выбранного провайдера и сохраняет остальные настройки', () => {
+  const result = removeProviderFromConfig({
+    mcp: { servers: {} },
+    providers: {
+      keep: { name: 'Keep' },
+      remove: { name: 'Remove', models: { one: {}, two: {} } },
+    },
+  }, 'remove');
+
+  assert.deepEqual(result.config.providers, { keep: { name: 'Keep' } });
+  assert.deepEqual(result.config.mcp, { servers: {} });
+  assert.deepEqual(result.removedModels, ['one', 'two']);
+  assert.equal(result.removedProvider.name, 'Remove');
+});
+
+test('убирает пустой providers map после удаления последнего провайдера', () => {
+  const result = removeProviderFromConfig({ providers: { only: { models: {} } } }, 'only');
+  assert.equal(Object.hasOwn(result.config, 'providers'), false);
+});
+
+test('находит default model и agent references перед удалением', () => {
+  const references = findProviderReferences({
+    model: 'gateway/model-a',
+    agents: { reviewer: { model: { providerID: 'gateway', model: 'model-b' } } },
+    commands: { check: { model: 'other/model-c' } },
+    providers: { gateway: { models: {} } },
+  }, 'gateway');
+
+  assert.deepEqual(references, ['model', 'agents.reviewer.model']);
 });

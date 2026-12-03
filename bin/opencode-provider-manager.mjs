@@ -14,13 +14,19 @@ import {
 } from '../src/config.mjs';
 import { fetchModels, normalizeBaseUrl, rankModels } from '../src/models.mjs';
 import { suggestProviderNames, uniqueProviderId } from '../src/naming.mjs';
-import { addProviderToConfig, makeKeyReference, selectNewModels } from '../src/provider.mjs';
+import {
+  addProviderToConfig,
+  findProviderReferences,
+  makeKeyReference,
+  removeProviderFromConfig,
+  selectNewModels,
+} from '../src/provider.mjs';
+import { paint, printBanner, printMenu, printProviderTable } from '../src/terminal.mjs';
 
 const HELP = `
 OpenCode Provider Manager
 
-Интерактивно получает модели OpenAI-compatible API и добавляет выбранные модели
-в providers текущего OpenCode-конфига.
+Интерактивное меню для обнаружения моделей, настройки и очистки OpenCode providers.
 
 Запуск:
   node bin/opencode-provider-manager.mjs
@@ -37,7 +43,9 @@ OpenCode Provider Manager
   --env NAME             использовать {env:NAME} вместо файла с ключом
   --key-file PATH        файл, в который сохранить ключ
   --models LIST          IDs через запятую или all
-  --yes                  принять значения из аргументов без вопросов
+  --remove-provider ID   удалить провайдера из конфига
+  --list-providers       показать настроенных провайдеров
+  --yes                  пропускать вопросы и подтверждение удаления
   --dry-run              показать результат, не менять файлы
   --no-backup            не создавать .bak перед записью конфига
   --timeout MS           таймаут запроса списка моделей, по умолчанию 15000
@@ -47,7 +55,7 @@ OpenCode Provider Manager
 function parseArgs(argv) {
   const options = { timeout: 15_000 };
   const valueOptions = new Set([
-    '--config', '--base-url', '--api-key', '--provider-id', '--provider-name',
+    '--config', '--base-url', '--api-key', '--provider-id', '--provider-name', '--remove-provider',
     '--env', '--key-file', '--models', '--timeout',
   ]);
 
@@ -58,6 +66,7 @@ function parseArgs(argv) {
     else if (argument === '--yes') options.yes = true;
     else if (argument === '--dry-run') options.dryRun = true;
     else if (argument === '--api-key-stdin') options.apiKeyStdin = true;
+    else if (argument === '--list-providers') options.listProviders = true;
     else if (argument === '--no-backup') options.backup = false;
     else if (valueOptions.has(argument)) {
       const value = argv[index + 1];
@@ -209,77 +218,173 @@ function configForOutput(config) {
   return JSON.stringify(config, null, 2);
 }
 
+function hasAddOptions(options) {
+  return Boolean(
+    options.baseurl || options.apikey || options.apiKeyStdin || options.providerid ||
+    options.providername || options.env || options.keyfile || options.models,
+  );
+}
+
+async function chooseAction(options, prompt) {
+  if (options.removeprovider) return 'remove';
+  if (options.listProviders) return 'list';
+  if (hasAddOptions(options)) return 'add';
+
+  if (!input.isTTY) {
+    throw new Error('для интерактивного меню нужен терминал; используй --help для командных флагов');
+  }
+
+  printMenu();
+  const choice = (await prompt.rl.question('  Выбор [1]: ')).trim() || '1';
+  const actions = { '1': 'add', '2': 'remove', '3': 'list', '4': 'exit' };
+  if (!actions[choice]) throw new Error('выбери 1, 2, 3 или 4');
+  return actions[choice];
+}
+
+async function getApiKey(options, prompt, suppliedKey) {
+  if (suppliedKey) return suppliedKey;
+  if (options.apikey) return options.apikey.trim();
+
+  prompt.rl.close();
+  const apiKey = await readApiKey(options);
+  prompt.rl = createInterface({ input, output });
+  return apiKey;
+}
+
+async function addProvider(options, loaded, prompt, suppliedKey) {
+  const config = loaded.config;
+  const existingProviders = config.providers && typeof config.providers === 'object'
+    ? config.providers
+    : {};
+  const baseUrlInput = options.baseurl || await askDefault(prompt.rl, 'Base URL OpenAI-compatible API', '');
+  const baseUrl = normalizeBaseUrl(baseUrlInput);
+  const apiKey = await getApiKey(options, prompt, suppliedKey);
+  const result = await fetchModels({ baseUrl, apiKey, timeout: options.timeout });
+  const models = rankModels(result.models);
+  const existingProviderIds = Object.keys(existingProviders);
+  const suggestions = suggestProviderNames(baseUrl, existingProviderIds);
+  const providerChoice = await chooseProviderName(prompt.rl, suggestions, options);
+  const providerId = options.providerid || uniqueProviderId(providerChoice.id, existingProviderIds);
+  const existing = existingProviders[providerId] ?? {};
+
+  printModels(models, existing.models ?? {});
+  const selectedModels = await chooseModels(prompt.rl, models, existing.models ?? {}, options);
+  const keyFile = options.keyfile || defaultKeyFile(providerId, homedir());
+  const keyReference = options.env ? `{env:${options.env}}` : makeKeyReference(keyFile);
+  const resultConfig = addProviderToConfig(config, {
+    providerId,
+    displayName: providerChoice.name,
+    baseUrl,
+    keyReference,
+    models: selectedModels,
+  });
+
+  console.log(`\nПровайдер: ${paint(resultConfig.providerId, '36;1')} (${providerChoice.name})`);
+  console.log(`Моделей добавится: ${selectedModels.length}`);
+  console.log(`Ключ: ${options.env ? `{env:${options.env}}` : keyReference}`);
+
+  if (options.dryRun) {
+    console.log('\nDry run — конфиг не изменён. Фрагмент providers:');
+    console.log(configForOutput({ providers: { [resultConfig.providerId]: resultConfig.provider } }));
+    return;
+  }
+
+  if (!options.env) writeSecretFile(keyFile, apiKey);
+  writeConfig(loaded.path, resultConfig.config, { backup: options.backup !== false });
+  console.log(paint(`Готово: ${loaded.path}`, '32;1'));
+  if (loaded.exists && options.backup !== false) console.log(`Бэкап: ${loaded.path}.bak`);
+  if (!options.env) console.log(`Файл ключа: ${resolve(keyFile)}`);
+  console.log(`Модели доступны как: ${resultConfig.providerId}/<model-id>`);
+}
+
+function providerEntries(config) {
+  return config.providers && typeof config.providers === 'object' && !Array.isArray(config.providers)
+    ? config.providers
+    : {};
+}
+
+async function removeProvider(options, loaded, prompt) {
+  const providers = providerEntries(loaded.config);
+  const entries = Object.entries(providers);
+  if (!entries.length) {
+    if (options.removeprovider) throw new Error(`провайдер «${options.removeprovider}» не найден`);
+    console.log(paint('Удалять нечего: в этом конфиге нет провайдеров.', '90'));
+    return;
+  }
+
+  printProviderTable(providers);
+  let providerId = options.removeprovider;
+  if (!providerId) {
+    const answer = (await prompt.rl.question('ID или номер провайдера для удаления: ')).trim();
+    const index = /^\d+$/.test(answer) ? Number(answer) - 1 : -1;
+    providerId = index >= 0 ? entries[index]?.[0] : answer;
+  } else if (/^\d+$/.test(providerId)) {
+    providerId = entries[Number(providerId) - 1]?.[0];
+  }
+
+  if (!providerId || !Object.hasOwn(providers, providerId)) {
+    throw new Error('провайдер не найден; укажи ID или его номер из списка');
+  }
+
+  const removed = removeProviderFromConfig(loaded.config, providerId);
+  const references = findProviderReferences(loaded.config, providerId);
+  console.log(`\nК удалению: ${paint(providerId, '31;1')} — ${removed.removedModels.length} моделей`);
+  if (references.length) {
+    console.log(paint(`Есть ссылки на модели провайдера: ${references.join(', ')}`, '33'));
+    console.log(paint('Они останутся в конфиге и после удаления могут перестать работать.', '33'));
+  }
+
+  if (!options.yes) {
+    if (!input.isTTY) throw new Error('для удаления без терминала добавь --yes');
+    const confirmation = (await prompt.rl.question('Удалить провайдера? [y/N]: ')).trim().toLowerCase();
+    if (!['y', 'yes', 'д', 'да'].includes(confirmation)) {
+      console.log(paint('Удаление отменено.', '90'));
+      return;
+    }
+  }
+
+  if (options.dryRun) {
+    console.log('\nDry run — конфиг не изменён.');
+    return;
+  }
+
+  writeConfig(loaded.path, removed.config, { backup: options.backup !== false });
+  console.log(paint(`Удалён провайдер ${providerId}.`, '32;1'));
+  if (loaded.exists && options.backup !== false) console.log(`Бэкап: ${loaded.path}.bak`);
+  const apiKeyReference = removed.removedProvider?.settings?.apiKey;
+  if (typeof apiKeyReference === 'string' && apiKeyReference.startsWith('{file:')) {
+    console.log(paint('Файл API-ключа оставлен без изменений.', '90'));
+  }
+}
+
 async function main(argv) {
   const options = parseArgs(argv);
   if (options.help) {
     printHelp();
     return 0;
   }
-
-  const configPath = options.config || findConfig({ global: options.global });
-  const loaded = readConfig(configPath);
-  const config = loaded.config;
-  const existingProviders = config.providers && typeof config.providers === 'object' ? config.providers : {};
-  console.log(`Конфиг: ${loaded.path}${loaded.exists ? '' : ' (будет создан)'}`);
-
   if (options.apiKeyStdin && (!options.baseurl || !options.yes)) {
     throw new Error('--api-key-stdin требует --base-url и --yes, чтобы stdin оставался только источником ключа');
   }
 
-  let apiKey;
-  if (options.apiKeyStdin) apiKey = await readApiKey(options);
+  let suppliedKey;
+  if (options.apiKeyStdin) suppliedKey = await readApiKey(options);
 
-  let rl = createInterface({ input, output });
+  const configPath = options.config || findConfig({ global: options.global });
+  const loaded = readConfig(configPath);
+  const prompt = { rl: createInterface({ input, output }) };
+  printBanner();
+  console.log(`  Конфиг: ${loaded.path}${loaded.exists ? '' : ' (будет создан)'}\n`);
+
   try {
-    const baseUrlInput = options.baseurl || await askDefault(rl, 'Base URL OpenAI-compatible API', '');
-    const baseUrl = normalizeBaseUrl(baseUrlInput);
-    if (!apiKey && !options.apikey) {
-      rl.close();
-      rl = null;
-      apiKey = await readApiKey(options);
-      rl = createInterface({ input, output });
-    } else if (!apiKey) {
-      apiKey = await readApiKey(options);
-    }
-    const result = await fetchModels({ baseUrl, apiKey, timeout: options.timeout });
-    const models = rankModels(result.models);
-    const existingProviderIds = Object.keys(existingProviders);
-    const suggestions = suggestProviderNames(baseUrl, existingProviderIds);
-    const provider = await chooseProviderName(rl, suggestions, options);
-    const providerId = options.providerid || uniqueProviderId(provider.id, existingProviderIds);
-    const existing = existingProviders[providerId] ?? {};
-
-    printModels(models, existing.models ?? {});
-    const selectedModels = await chooseModels(rl, models, existing.models ?? {}, options);
-    const keyFile = options.keyfile || defaultKeyFile(providerId, homedir());
-    const keyReference = options.env ? `{env:${options.env}}` : makeKeyReference(keyFile);
-    const resultConfig = addProviderToConfig(config, {
-      providerId,
-      displayName: provider.name,
-      baseUrl,
-      keyReference,
-      models: selectedModels,
-    });
-
-    console.log(`\nПровайдер: ${resultConfig.providerId} (${provider.name})`);
-    console.log(`Моделей добавится: ${selectedModels.length}`);
-    console.log(`Ключ: ${options.env ? `{env:${options.env}}` : keyReference}`);
-
-    if (options.dryRun) {
-      console.log('\nDry run — конфиги не изменены. Фрагмент providers:');
-      console.log(configForOutput({ providers: { [resultConfig.providerId]: resultConfig.provider } }));
-      return 0;
-    }
-
-    if (!options.env) writeSecretFile(keyFile, apiKey);
-    writeConfig(loaded.path, resultConfig.config, { backup: options.backup !== false });
-    console.log(`Готово: ${loaded.path}`);
-    if (loaded.exists && options.backup !== false) console.log(`Резервная копия: ${loaded.path}.bak`);
-    if (!options.env) console.log(`Файл ключа: ${resolve(keyFile)}`);
-    console.log(`Модели доступны как: ${resultConfig.providerId}/<model-id>`);
+    const action = await chooseAction(options, prompt);
+    if (action === 'exit') return 0;
+    if (action === 'add') await addProvider(options, loaded, prompt, suppliedKey);
+    if (action === 'remove') await removeProvider(options, loaded, prompt);
+    if (action === 'list') printProviderTable(providerEntries(loaded.config));
     return 0;
   } finally {
-    rl?.close();
+    prompt.rl?.close();
   }
 }
 

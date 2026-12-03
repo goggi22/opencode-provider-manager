@@ -14,6 +14,11 @@ npm.cmd install
 node bin/opencode-provider-manager.mjs
 ```
 
+Без аргументов откроется меню с ASCII-шапкой: добавить провайдера, удалить,
+посмотреть список или выйти. Удаление показывает количество моделей,
+предупреждает о найденных ссылках на этот provider и просит подтверждение.
+Настройки конфига сохраняются, перед изменением создаётся `.bak`.
+
 По умолчанию ищется проектный конфиг от текущей директории вверх по дереву
 (`.opencode/opencode.jsonc`, `.opencode/opencode.json`, `opencode.jsonc`,
 `opencode.json`), затем глобальный:
@@ -100,6 +105,17 @@ node bin/opencode-provider-manager.mjs --dry-run
 ```
 
 Доступные флаги перечислены через `--help`.
+
+Быстро посмотреть список или удалить конкретный provider:
+
+```powershell
+node bin/opencode-provider-manager.mjs --list-providers
+node bin/opencode-provider-manager.mjs --remove-provider old-gateway
+node bin/opencode-provider-manager.mjs --remove-provider old-gateway --yes
+```
+
+При удалении файл API-ключа не удаляется автоматически. Если в конфиге есть
+ссылки `model` на удаляемый provider, утилита покажет их перед подтверждением.
 
 ## Ограничения
 

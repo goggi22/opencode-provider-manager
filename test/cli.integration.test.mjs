@@ -70,3 +70,38 @@ test('CLI discovers models, writes a provider, stores the key separately, and ba
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('CLI removes a provider after --yes and keeps other JSONC settings intact', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'opencode-provider-manager-remove-e2e-'));
+  try {
+    const configPath = join(directory, 'opencode.jsonc');
+    const initialConfig = '{\n  "$schema": "https://opencode.ai/config.json",\n  "providers": { "unused": { "models": { "old-model": {} } } },\n  // preserve comment\n  "mcp": {}\n}\n';
+    writeFileSync(configPath, initialConfig);
+
+    const child = spawn(process.execPath, [
+      'bin/opencode-provider-manager.mjs',
+      '--config', configPath,
+      '--remove-provider', 'unused',
+      '--yes',
+    ], { cwd: projectDirectory });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    const exitCode = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', resolve);
+    });
+
+    assert.equal(exitCode, 0, stderr || stdout);
+    assert.match(stdout, /Удалён провайдер unused/);
+    const configText = readFileSync(configPath, 'utf8');
+    const config = parseJsonc(configText, configPath);
+    assert.equal(Object.hasOwn(config, 'providers'), false);
+    assert.deepEqual(config.mcp, {});
+    assert.match(configText, /preserve comment/);
+    assert.equal(readFileSync(`${configPath}.bak`, 'utf8'), initialConfig);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -41,3 +41,20 @@ test('обновляет providers с сохранением других пол
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('удаляет providers из JSONC и оставляет остальные поля и комментарии', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'opencode-provider-manager-remove-'));
+  try {
+    const filePath = join(directory, 'opencode.jsonc');
+    const initial = '{\n  "$schema": "https://opencode.ai/config.json",\n  "providers": { "demo": {} },\n  // keep this note\n  "mcp": {}\n}\n';
+    writeFileSync(filePath, initial);
+    writeConfig(filePath, { $schema: 'https://opencode.ai/config.json', mcp: {} });
+
+    const updated = readFileSync(filePath, 'utf8');
+    assert.match(updated, /keep this note/);
+    assert.deepEqual(parseJsonc(updated), { $schema: 'https://opencode.ai/config.json', mcp: {} });
+    assert.equal(readFileSync(`${filePath}.bak`, 'utf8'), initial);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

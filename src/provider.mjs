@@ -8,6 +8,57 @@ export function selectNewModels(models, existingModels = {}) {
   return models.filter((model) => !Object.hasOwn(existingModels, model.id));
 }
 
+export function removeProviderFromConfig(config, providerId) {
+  const providers = config.providers && typeof config.providers === 'object' && !Array.isArray(config.providers)
+    ? config.providers
+    : {};
+  if (!Object.hasOwn(providers, providerId)) {
+    throw new Error(`провайдер «${providerId}» не найден`);
+  }
+
+  const removedProvider = providers[providerId];
+  const remainingProviders = { ...providers };
+  delete remainingProviders[providerId];
+
+  const nextConfig = { ...config };
+  if (Object.keys(remainingProviders).length) {
+    nextConfig.providers = remainingProviders;
+  } else {
+    delete nextConfig.providers;
+  }
+
+  return {
+    config: nextConfig,
+    removedProvider,
+    removedModels: Object.keys(removedProvider?.models ?? {}),
+  };
+}
+
+export function findProviderReferences(config, providerId) {
+  const references = [];
+  const visit = (value, path) => {
+    if (!value || typeof value !== 'object') return;
+
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'providers') continue;
+      const childPath = path ? `${path}.${key}` : key;
+      if (key === 'model' && modelUsesProvider(child, providerId)) {
+        references.push(childPath);
+      } else {
+        visit(child, childPath);
+      }
+    }
+  };
+
+  visit(config, '');
+  return references;
+}
+
+function modelUsesProvider(model, providerId) {
+  if (typeof model === 'string') return model.startsWith(`${providerId}/`);
+  return Boolean(model && typeof model === 'object' && model.providerID === providerId);
+}
+
 export function buildProvider({
   providerId,
   displayName,
