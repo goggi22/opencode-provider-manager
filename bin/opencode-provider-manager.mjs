@@ -34,7 +34,8 @@ OpenCode Provider Manager
 
 Опции:
   --config PATH          конфиг, который нужно изменить
-  --global               выбрать глобальный конфиг вместо проектного
+  --global               использовать глобальный конфиг (режим по умолчанию)
+  --project              использовать конфиг проекта вместо глобального
   --base-url URL         Base URL API (например https://host.example/v1)
   --api-key KEY          API key; для скриптов лучше --api-key-stdin
   --api-key-stdin        прочитать API key из stdin
@@ -63,6 +64,7 @@ function parseArgs(argv) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') options.help = true;
     else if (argument === '--global') options.global = true;
+    else if (argument === '--project') options.project = true;
     else if (argument === '--yes') options.yes = true;
     else if (argument === '--dry-run') options.dryRun = true;
     else if (argument === '--api-key-stdin') options.apiKeyStdin = true;
@@ -84,6 +86,7 @@ function parseArgs(argv) {
       throw new Error('--timeout должен быть целым числом не меньше 100');
     }
   }
+  if (options.global && options.project) throw new Error('--global и --project нельзя использовать вместе');
   return options;
 }
 
@@ -370,7 +373,7 @@ async function main(argv) {
   let suppliedKey;
   if (options.apiKeyStdin) suppliedKey = await readApiKey(options);
 
-  const configPath = options.config || findConfig({ global: options.global });
+  const configPath = options.config || findConfig({ global: !options.project });
   const loaded = readConfig(configPath);
   const prompt = { rl: createInterface({ input, output }) };
   printBanner();

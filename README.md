@@ -19,22 +19,21 @@ node bin/opencode-provider-manager.mjs
 предупреждает о найденных ссылках на этот provider и просит подтверждение.
 Настройки конфига сохраняются, перед изменением создаётся `.bak`.
 
-По умолчанию ищется проектный конфиг от текущей директории вверх по дереву
-(`.opencode/opencode.jsonc`, `.opencode/opencode.json`, `opencode.jsonc`,
-`opencode.json`), затем глобальный:
+По умолчанию автоматически открывается глобальный конфиг:
 
 ```text
 ~/.config/opencode/opencode.jsonc
 ~/.config/opencode/opencode.json
 ```
 
-Выбрать файл явно:
+Проектный конфиг можно выбрать флагом `--project`; точный файл — через `--config`:
 
 ```powershell
 node bin/opencode-provider-manager.mjs --config "$HOME/.config/opencode/opencode.jsonc"
+node bin/opencode-provider-manager.mjs --project
 ```
 
-Глобальный конфиг можно выбрать флагом `--global`.
+`--global` также явно выбирает глобальный конфиг.
 
 ## Что делает утилита
 

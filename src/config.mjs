@@ -67,7 +67,7 @@ export function findConfigCandidates({ cwd = process.cwd(), home = homedir() } =
   return { projectCandidates, globalCandidates };
 }
 
-export function findConfig({ cwd = process.cwd(), home = homedir(), global = false } = {}) {
+export function findConfig({ cwd = process.cwd(), home = homedir(), global = true } = {}) {
   const candidates = findConfigCandidates({ cwd, home });
   const ordered = global
     ? candidates.globalCandidates
