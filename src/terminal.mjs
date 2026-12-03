@@ -39,16 +39,17 @@ export function printProviderTable(providers) {
     name: String(provider?.name ?? id),
     models: Object.keys(provider?.models ?? {}).length,
   }));
+  const numberWidth = String(rows.length).length;
   const idWidth = Math.min(32, Math.max(8, ...rows.map((row) => row.id.length)));
   const nameWidth = Math.min(32, Math.max(8, ...rows.map((row) => row.name.length)));
   const idTitle = 'ID';
   const nameTitle = 'НАЗВАНИЕ';
   const modelTitle = 'МОДЕЛЕЙ';
-  const header = `${idTitle.padEnd(idWidth)}  ${nameTitle.padEnd(nameWidth)}  ${modelTitle}`;
+  const header = `${'#'.padEnd(numberWidth)}  ${idTitle.padEnd(idWidth)}  ${nameTitle.padEnd(nameWidth)}  ${modelTitle}`;
   console.log(`\n${paint(header, '1')}`);
-  console.log(paint(`${'-'.repeat(idWidth)}  ${'-'.repeat(nameWidth)}  ${'-'.repeat(modelTitle.length)}`, '90'));
-  for (const row of rows) {
-    console.log(`${row.id.slice(0, idWidth).padEnd(idWidth)}  ${row.name.slice(0, nameWidth).padEnd(nameWidth)}  ${row.models}`);
-  }
+  console.log(paint(`${'-'.repeat(numberWidth)}  ${'-'.repeat(idWidth)}  ${'-'.repeat(nameWidth)}  ${'-'.repeat(modelTitle.length)}`, '90'));
+  rows.forEach((row, index) => {
+    console.log(`${String(index + 1).padEnd(numberWidth)}  ${row.id.slice(0, idWidth).padEnd(idWidth)}  ${row.name.slice(0, nameWidth).padEnd(nameWidth)}  ${row.models}`);
+  });
   console.log('');
 }

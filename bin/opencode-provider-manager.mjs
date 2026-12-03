@@ -249,9 +249,11 @@ async function getApiKey(options, prompt, suppliedKey) {
   if (options.apikey) return options.apikey.trim();
 
   prompt.rl.close();
-  const apiKey = await readApiKey(options);
-  prompt.rl = createInterface({ input, output });
-  return apiKey;
+  try {
+    return await readApiKey(options);
+  } finally {
+    prompt.rl = createInterface({ input, output });
+  }
 }
 
 async function addProvider(options, loaded, prompt, suppliedKey) {
@@ -294,6 +296,8 @@ async function addProvider(options, loaded, prompt, suppliedKey) {
 
   if (!options.env) writeSecretFile(keyFile, apiKey);
   writeConfig(loaded.path, resultConfig.config, { backup: options.backup !== false });
+  loaded.config = resultConfig.config;
+  loaded.exists = true;
   console.log(paint(`Готово: ${loaded.path}`, '32;1'));
   if (loaded.exists && options.backup !== false) console.log(`Бэкап: ${loaded.path}.bak`);
   if (!options.env) console.log(`Файл ключа: ${resolve(keyFile)}`);
@@ -352,6 +356,8 @@ async function removeProvider(options, loaded, prompt) {
   }
 
   writeConfig(loaded.path, removed.config, { backup: options.backup !== false });
+  loaded.config = removed.config;
+  loaded.exists = true;
   console.log(paint(`Удалён провайдер ${providerId}.`, '32;1'));
   if (loaded.exists && options.backup !== false) console.log(`Бэкап: ${loaded.path}.bak`);
   const apiKeyReference = removed.removedProvider?.settings?.apiKey;
@@ -380,11 +386,20 @@ async function main(argv) {
   console.log(`  Конфиг: ${loaded.path}${loaded.exists ? '' : ' (будет создан)'}\n`);
 
   try {
-    const action = await chooseAction(options, prompt);
-    if (action === 'exit') return 0;
-    if (action === 'add') await addProvider(options, loaded, prompt, suppliedKey);
-    if (action === 'remove') await removeProvider(options, loaded, prompt);
-    if (action === 'list') printProviderTable(providerEntries(loaded.config));
+    const interactive = !options.removeprovider && !options.listProviders && !hasAddOptions(options);
+    while (true) {
+      try {
+        const action = await chooseAction(options, prompt);
+        if (action === 'exit') return 0;
+        if (action === 'add') await addProvider(options, loaded, prompt, suppliedKey);
+        if (action === 'remove') await removeProvider(options, loaded, prompt);
+        if (action === 'list') printProviderTable(providerEntries(loaded.config));
+        if (!interactive) break;
+      } catch (error) {
+        if (!interactive) throw error;
+        console.error(paint(`\nОшибка: ${error.message}`, '31'));
+      }
+    }
     return 0;
   } finally {
     prompt.rl?.close();
